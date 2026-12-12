@@ -48,7 +48,7 @@ function order(over: Partial<WorkOrder> = {}): WorkOrder {
   return {
     id: 't1:1', provider: 'claude', projectId: 'p-alpha', projectName: 'alpha', kind: 'plan',
     summary: 'Ship the export', task: 'do the export', model: 'opus', effort: null,
-    allowed: { tests: true, commit: true, push: false }, resume: null, ceilingMs: null,
+    allowed: { tests: true, commit: true, push: false }, branch: 'main', commands: [], resume: null, ceilingMs: null,
     origin: { planId: 'plan-1', taskId: 't1', attempt: 1 }, ...over,
   };
 }
@@ -111,7 +111,7 @@ test('an order carries its own model, the git rules as allow and deny, and no pe
   const allowed = args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'));
   assert.ok(allowed.includes('Bash(npm test:*)'));
   assert.ok(allowed.includes('Bash(git commit:*)'));
-  assert.ok(!allowed.includes('Bash(git push:*)'));
+  assert.ok(!allowed.some((a) => a.startsWith('Bash(git push')));
   const denied = args.slice(args.indexOf('--disallowedTools') + 1);
   assert.equal(denied[0], 'Bash(git push:*)');
   assert.ok(denied.includes('WebFetch') && denied.includes('Read(~/.ssh/**)'), 'what lives outside the sandbox is denied too');
@@ -141,7 +141,11 @@ test('a Claude worker runs in the OS sandbox: no way out, no network unless it p
   assert.deepEqual(off['network'], { strictAllowlist: true });
   assert.ok((off['filesystem'] as { denyRead: string[] }).denyRead.includes('~/.ssh'));
   const on = settingsOf(h, 1).sandbox;
-  assert.deepEqual(on['excludedCommands'], ['git fetch', 'git fetch *', 'git pull', 'git pull *', 'git push', 'git push *']);
+  assert.deepEqual(on['excludedCommands'], [
+    'git fetch', 'git fetch origin', 'git pull', 'git pull --rebase',
+    'git fetch origin main', 'git pull origin main', 'git pull --rebase origin main',
+    'git push', 'git push origin main', 'git push -u origin main',
+  ]);
   for (const n of [0, 1]) assert.ok(h.spawned[n]!.args.includes('--strict-mcp-config'));
 });
 
@@ -186,7 +190,9 @@ test('a worker of a project with notes may read them, by tool and by shell, and 
   assert.equal(h.fleet.launch(order({ id: 't2:1', projectId: 'p-beta', projectName: 'beta' })).ok, true);
   const deniedOf = (n: number): string[] => h.spawned[n]!.args.slice(h.spawned[n]!.args.indexOf('--disallowedTools') + 1);
   const withNotes = deniedOf(0);
-  assert.deepEqual((settingsOf(h, 0).sandbox['filesystem'] as { allowRead?: string[] }).allowRead, [dir]);
+  const readable = (n: number): string[] => (settingsOf(h, n).sandbox['filesystem'] as { allowRead?: string[] }).allowRead ?? [];
+  const ownKeys = (p: string): boolean => p.startsWith('/tmp/') && p.includes('/**/');
+  assert.deepEqual(readable(0).filter((p) => !ownKeys(p)), [dir]);
   assert.ok(!withNotes.includes('Read(~/.claude/projects/**)'));
   // The other projects, whole, without one of them being named on the command line.
   assert.ok(withNotes.includes('Read(~/.claude/projects/-tmp-alpha[0-9A-Za-z_.-]*/**)'), 'a longer name than its own');
@@ -195,7 +201,7 @@ test('a worker of a project with notes may read them, by tool and by shell, and 
   assert.ok(withNotes.includes('Read(~/.claude/projects/**/*.jsonl)'), 'every transcript');
   assert.ok(withNotes.includes('Edit(~/.claude/projects/**)'), 'and no note can be written');
   // A project with no notes: the whole folder, as before.
-  assert.equal((settingsOf(h, 1).sandbox['filesystem'] as { allowRead?: string[] }).allowRead, undefined);
+  assert.deepEqual(readable(1).filter((p) => !ownKeys(p)), []);
   assert.ok(deniedOf(1).includes('Read(~/.claude/projects/**)'));
 });
 

@@ -300,10 +300,16 @@ export function defaultGit(): GitRules {
  * `push` without `commit` is not a thing: a push ships commits. `web` is kept
  * only when it is on, so a plan that never ticked it is written as before.
  * Anything else in the object goes.
+ *
+ * With web there is no push (2026-12-12): a worker that reads pages written by
+ * anyone does not also send commits out on its own. Push is the one that
+ * gives way, so a task still reads what it was planned to read, and its
+ * commits wait for you.
  */
 export function normalizeGit(rules: Partial<GitRules> | null | undefined): GitRules {
+  const web = rules?.web === true;
   const push = rules?.push === true;
-  return { commit: push || rules?.commit === true, push, ...(rules?.web === true ? { web: true } : {}) };
+  return { commit: push || rules?.commit === true, push: push && !web, ...(web ? { web: true } : {}) };
 }
 
 /** The commands by project, from a file or a patch: valid ones only, and no empty list. */

@@ -271,13 +271,15 @@ or to run work you approved. What you should know first:
 - **Workers are sandboxed.** Each Claude worker runs in Claude Code's OS
   sandbox: its commands write only in the project, cannot read a fixed list
   of credential folders (`~/.ssh`, `~/.aws` and the like) and reach no
-  network, except `git fetch`, `git pull` and `git push` when push is ticked.
+  network, except `git fetch`, `git pull` and `git push` to `origin` when push
+  is ticked.
   Inside the project they run without asking, and can change or delete files
-  there. A worker reads the web only where you ticked web for its project.
+  there. A worker reads the web only where you ticked web for its project,
+  and a project never has web and push together.
 - **The sandbox stops writes and the network, not reads.** A worker's
   commands can read other files on your disk, including a credential kept
-  outside those folders, such as a token in `~/.npmrc` or a `.env` file of
-  another project.
+  outside those folders, such as a token in `~/.npmrc`. On macOS the `.env`
+  and `config.php` files of your other projects are closed too.
 - **It uses your quota.** A reserve, a cap on each CEO call and a quota
   ceiling keep it in bounds, but workers are real sessions and cost what a
   session costs. On an API key it spends money instead, behind fewer guards.

@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   effectiveGit, gitNetworkRule, minutesFor, needsQuestion, parsePlanReport, planAnswer, planRetry, planTask, PLAN_WORK_CONTRACT,
-  reachOf, timeRule,
+  reachOf, SOURCES_RULE, timeRule,
 } from '../src/server/ceo/planWork.ts';
+import { gitNetworkFor } from '../src/server/ceo/allow.ts';
 import { OUTCOME_FENCE } from '../src/server/ceo/outcome.ts';
 import type { Minute, PlanProject, PlanTask } from '../src/shared/protocol.ts';
 
@@ -68,15 +69,26 @@ test('a worker that may push is told to run git\'s network commands alone', () =
   // six tasks ended "committed, push left to you" on a remote that answered
   // the same command typed alone.
   const all = planTask({ task: task(), project: project({ git: { commit: true, push: true } }), minutes: [], branch: 'main', commands: [] });
-  assert.ok(all.includes(gitNetworkRule()));
-  assert.match(gitNetworkRule(), /`git fetch`, `git pull` and `git push`/);
-  assert.match(gitNetworkRule(), /only when one of them is the whole command/);
+  const rule = gitNetworkRule('main');
+  assert.ok(all.includes(rule));
+  // The forms that leave the sandbox, all of them: it cannot guess which do.
+  const { pull, push } = gitNetworkFor('main');
+  for (const c of [...pull, ...push]) assert.ok(rule.includes(`\`${c}\``), c);
   for (const chained of ['`&&`', '`;`', 'no pipe', 'no redirect', '`cd`', '`git -C`']) {
-    assert.ok(gitNetworkRule().includes(chained), chained);
+    assert.ok(rule.includes(chained), chained);
   }
-  assert.match(gitNetworkRule(), /run the command again, alone/);
+  assert.match(rule, /run the command again, as it is listed/);
   const local = planTask({ task: task(), project: project({ git: { commit: true, push: false } }), minutes: [], branch: 'main', commands: [] });
-  assert.ok(!local.includes(gitNetworkRule()), 'with no network there is nothing to explain');
+  assert.ok(!/reach the network, spelled exactly so/.test(local), 'with no network there is nothing to explain');
+});
+
+test('every worker is told whose instructions count, whatever its boxes say', () => {
+  for (const git of [{ commit: false, push: false }, { commit: true, push: true }, { commit: true, push: false, web: true }]) {
+    for (const branch of ['main', null]) {
+      const p = planTask({ task: task(), project: project({ git }), minutes: [], branch, commands: [] });
+      assert.ok(p.includes(SOURCES_RULE));
+    }
+  }
 });
 
 test('the tests always run, and the worker is told where its shell runs and how to ask for what is refused', () => {

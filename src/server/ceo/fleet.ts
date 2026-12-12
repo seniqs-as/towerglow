@@ -74,6 +74,8 @@ export interface WorkOrder {
   model: string | null;
   effort: Effort | null;
   allowed: GitRules;
+  /** The branch the project is on, the one a push goes to; null when it has none. */
+  branch: string | null;
   /** The project's test commands, as permission patterns: allow rules for the calls the sandbox does not approve by itself. */
   commands: readonly string[];
   /** A session of a previous attempt to resume, or null for a fresh one. */
@@ -352,6 +354,7 @@ export function createFleet(opts: FleetOptions): Fleet {
     model: string | null;
     effort: Effort | null;
     allowed: GitRules | null;
+    branch: string | null;
     commands: readonly string[];
     resume: string | null;
   }
@@ -367,7 +370,7 @@ export function createFleet(opts: FleetOptions): Fleet {
    * what is not allowed fails at once instead of passing.
    */
   const PROPOSAL: Hand = {
-    model: null, effort: null, allowed: { commit: false, push: false }, commands: [], resume: null,
+    model: null, effort: null, allowed: { commit: false, push: false }, branch: null, commands: [], resume: null,
   };
 
   function command(provider: ProviderId, cwd: string, hand: Hand): { bin: string; args: string[] } {
@@ -405,7 +408,7 @@ export function createFleet(opts: FleetOptions): Fleet {
     }
     // The project's own notes, read now: the rules name every other project's folder.
     const memory = hand.allowed ? (opts.memoryOf ?? projectMemoryOf)(cwd) : null;
-    const allowed = hand.allowed ? allowedToolsFor(hand.allowed, hand.commands) : [];
+    const allowed = hand.allowed ? allowedToolsFor(hand.allowed, hand.commands, hand.branch) : [];
     const denied = hand.allowed ? [...disallowedToolsFor(hand.allowed), ...outsideSandboxDenied(hand.allowed, memory)] : [];
     return {
       bin: 'claude',
@@ -451,7 +454,7 @@ export function createFleet(opts: FleetOptions): Fleet {
           // twenty minutes of the hard kill.
           '--permission-prompts', 'none',
           // The boundary, inside which the shell runs without asking: see `sandboxFor`.
-          '--settings', JSON.stringify(sandboxFor(hand.allowed, gitDirOf(cwd), memory?.dir ?? null)),
+          '--settings', JSON.stringify(sandboxFor(hand.allowed, gitDirOf(cwd), memory?.dir ?? null, { cwd, branch: hand.branch })),
           // No MCP server of yours: it runs outside the sandbox.
           '--strict-mcp-config',
           ...(hand.resume ? ['--resume', hand.resume] : []),
@@ -674,7 +677,7 @@ export function createFleet(opts: FleetOptions): Fleet {
         projectId: order.projectId, kind: 'work', reviewOf: null, cwd, now,
         task: order.task,
         ...command(order.provider, cwd, {
-          model: order.model, effort: order.effort, allowed: order.allowed, commands: order.commands,
+          model: order.model, effort: order.effort, allowed: order.allowed, branch: order.branch, commands: order.commands,
           resume: order.resume,
         }),
         ceilingMs: order.ceilingMs ?? HARD_TIMEOUT_MS,

@@ -1,5 +1,5 @@
 import type {
-  CeoDepth, DeltaEvent, Effort, PlanDoc, PlanPatch, PlanProject, PlanStall, PlanTask, ProviderId,
+  CeoDepth, DeltaEvent, Effort, GitRules, PlanDoc, PlanPatch, PlanProject, PlanStall, PlanTask, ProviderId,
   TaskStatus,
 } from '../../shared/protocol.ts';
 import {
@@ -150,8 +150,16 @@ export const WEB_BOX = {
   label: 'web',
   hint: 'Lets this project\'s workers look things up on the web. A Claude worker gets the WebSearch and WebFetch '
     + 'tools, and its shell stays offline; a Codex worker gets the network in its sandbox. A page is text from '
-    + 'outside, read by a session that may commit and push: tick it for the projects that need it.',
+    + 'outside, so a project has web or push, not both: ticking one unticks the other.',
 } as const;
+
+/** The rules after a box changed. Web and push exclude each other: the one just ticked stays. */
+export function rulesAfter(git: GitRules, key: 'commit' | 'push' | 'web', checked: boolean): GitRules {
+  const next = { ...git, [key]: checked };
+  if (checked && key === 'web') next.push = false;
+  if (checked && key === 'push') next.web = false;
+  return next;
+}
 
 /**
  * The HUD's warning for a stalled plan: what it says and how loud it is.
@@ -1171,7 +1179,7 @@ export class Planning {
       c.checked = project.git[key] === true;
       c.disabled = busy || doc.status === 'done';
       c.addEventListener('change', () => {
-        this.#act.onSet({ kind: 'git', projectId: project.projectId, rules: { ...project.git, [key]: c.checked } });
+        this.#act.onSet({ kind: 'git', projectId: project.projectId, rules: rulesAfter(project.git, key, c.checked) });
       });
       const s = document.createElement('span');
       s.textContent = label;

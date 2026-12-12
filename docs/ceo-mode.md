@@ -114,7 +114,7 @@ No process is started with a permission bypass: no
 | --- | --- | --- | --- |
 | A CEO answering, the meeting chair, the Outcomes judge | No. Claude: editing tools denied. Codex: read-only sandbox | No. Claude: shell denied. Codex: read-only sandbox | Claude: web tools denied |
 | Worker for an accepted **Board proposal** | Yes, in the project (Claude: `acceptEdits` mode; Codex: workspace-write sandbox) | Claude: any command, inside the OS sandbox, with commit and push off; what a rule denies fails at once instead of waiting for an approval. Codex: within its sandbox | None: the sandbox gives the shell no network, and the web tools are denied. Codex: off |
-| Worker for a **planned task** | Yes, in the project | Claude: any command, inside the OS sandbox, with the git boxes you ticked. Codex: within its sandbox | Claude: none for the shell, except `git fetch`, `git pull` and `git push` when push is ticked; the WebSearch and WebFetch tools when web is ticked. Codex: on when push or web is ticked |
+| Worker for a **planned task** | Yes, in the project | Claude: any command, inside the OS sandbox, with the git boxes you ticked. Codex: within its sandbox | Claude: none for the shell, except `git fetch`, `git pull` and `git push` to `origin` when push is ticked; the WebSearch and WebFetch tools when web is ticked. Codex: on when push or web is ticked |
 | Second opinion | No. Claude: plan mode. Codex: read-only sandbox | No | Not granted by Towerglow |
 
 Inside its sandbox a Claude worker's shell commands run without waiting for
@@ -135,13 +135,16 @@ Rules still decide four things:
   "no commit" is an instruction in the prompt, and without push its sandbox
   has no network.
 - **what runs outside the sandbox**: `git fetch`, `git pull` and `git push`,
-  only with push ticked, and only when one of them is the whole command (see
-  below).
+  only with push ticked, only to `origin` and for the project's branch, and
+  only when one of them is the whole command (see below).
 - **the web**, by the web box of each project, which is off until you tick
   it. With it a Claude worker may use Claude Code's WebSearch and WebFetch
   tools; its shell still reaches no host, so a command cannot download
   anything. Codex has one switch: with web, as with push, its sandbox has the
-  network. A worker from a Board proposal never has the web.
+  network. Web and push are never both on in a project: ticking one unticks
+  the other, and a plan saved with both keeps web. The commits of a task that
+  read the web wait for you to push them. A worker from a Board proposal never
+  has the web.
 - **the project's commands** in the planning panel, proposed by the chair
   from the repository or added by you. A worker is told to run them as the
   project's tests and checks. They are not what it is limited to; they are
@@ -159,17 +162,25 @@ bubblewrap on Linux), which Towerglow turns on for each one:
 - shell commands, and everything they start, write only inside the project
   and the temporary folder, and reach no host on the network;
 - they cannot read credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg`,
-  `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`), nor Towerglow's,
-  Codex's or your other sessions' data. The Read tool, which lives outside
-  the sandbox, is denied the same paths, and the web tools are denied unless
-  you ticked web;
-- those folders are all the sandbox closes for reading. A worker's commands
-  can read whatever else your user can read, as a program you run yourself
-  could: your home folder, your other projects, your documents, and a
-  credential kept outside that list, such as a token in `~/.npmrc` or a
-  `.env` file of another project. They cannot write there, and without push
-  or web they have no network to send it with. Claude's Read tool is
-  narrower: outside the project it is refused;
+  `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`, `~/.git-credentials`,
+  `~/.config/gcloud`, `~/.azure`, `~/.pypirc`, `~/Library/Keychains`), nor
+  Towerglow's, Codex's or your other sessions' data. The Read tool, which
+  lives outside the sandbox, is denied the same paths, and the web tools are
+  denied unless you ticked web;
+- on macOS they cannot read the key files of your other projects either:
+  `.env`, `.env.*`, `config.php` and `wp-config.php`, anywhere under your home
+  folder but in the worker's own project, whose checks may need them. On Linux
+  the sandbox takes paths and not name patterns, and these files stay
+  readable;
+- that is all the sandbox closes for reading. A worker's commands can read
+  whatever else your user can read, as a program you run yourself could: your
+  home folder, your other projects, your documents, and a credential kept
+  outside that list, such as a token in `~/.npmrc`. They cannot write there,
+  and without push or web they have no network to send it with. Claude's Read
+  tool is narrower: outside the project it is refused. A folder of yours that
+  no worker should read goes into your own Claude Code settings
+  (`~/.claude/settings.json`, `sandbox.filesystem.denyRead`): they hold for a
+  Claude worker too;
 - of everything under `~/.claude/projects` a worker reads one folder: the
   notes Claude Code keeps for its own project. The transcripts of every
   session, the files beside them and the other projects' notes stay denied,
@@ -183,13 +194,22 @@ bubblewrap on Linux), which Towerglow turns on for each one:
   without it.
 
 With push ticked, `git fetch`, `git pull` and `git push` run outside the
-sandbox: they need your SSH keys and the network. That holds only when one of
-them is the whole command. Chained to another command, piped, or run with
-`cd` or `git -C`, it stays inside, where it has no network and fails; the
-worker is told to run them on their own. So a worker manipulated into editing
-`package.json` and running it can change the project, but cannot write
-outside it or reach the network, unless you ticked push and it uses `git` to
-do so, or you ticked web.
+sandbox: they need your SSH keys and the network. That holds for a few exact
+commands only: each of the three alone, or with `origin` and the branch the
+project is on (`git push origin main`, `git pull --rebase origin main`). With
+another address, another branch or any other option, chained to another
+command, piped, or run with `cd` or `git -C`, it stays inside, where it has
+no network and fails; the worker is given the list. Where `origin` points is
+written in `.git/config`, which no sandboxed command can change. So a worker
+manipulated into editing `package.json` and running it can change the
+project, but cannot write outside it or reach the network; with push ticked
+it can send what it commits to your own remote.
+
+One way around that is left: git runs your hooks with these commands. Those
+in `.git/hooks` cannot be written from the sandbox, but a project that keeps
+its hooks in the working tree (`core.hooksPath`, as husky does) lets a worker
+edit a hook that the next push runs outside it. Untick push in those
+projects.
 
 Inside the project the shell can do what a command can do: create, rewrite
 and delete files. It cannot write git's hooks or its configuration
@@ -225,8 +245,9 @@ workers: they run outside the sandbox.
   push goes to the branch the repository is on, not necessarily `main`.
   Untick push, or commit, in the planning panel before you approve; the boxes
   cannot change while a task runs. A project without git never commits or
-  pushes. Keeping to that branch is an instruction in the worker's prompt:
-  the permission it gets allows `git push`.
+  pushes. A Claude worker can push to `origin`, and to that branch, only: any
+  other push stays in the sandbox and fails. For a Codex worker the branch is
+  an instruction in its prompt.
 - **You see everything before you say yes.** A proposal's card shows the
   project its worker would run in and the full task it would be told; accept
   stays off until the task is on screen. In Planning, each task still to
@@ -435,14 +456,17 @@ Said plainly, so that nothing comes as a surprise:
   up to the line once more before it is held.
 - Nothing here keeps your machine awake. If it sleeps, the queue sleeps.
 - With push ticked, `git fetch`, `git pull` and `git push` run outside the
-  sandbox, and can reach any host a worker points them at.
+  sandbox, in a few exact forms that go to `origin`, and so do the hooks git
+  runs with them, which a worker can edit where a project keeps them in its
+  working tree.
 - Inside the project a worker's shell runs any command, so it can delete or
   overwrite files there, as its edits can. What is not committed is not
   recoverable.
 - The sandbox stops writes and the network, not reads. A worker's commands
   can read files outside its project, anywhere your user can, except the
-  folders listed under [The sandbox](#the-sandbox). That list is fixed: a
-  credential kept anywhere else can be read. A worker that was manipulated
+  folders and files listed under [The sandbox](#the-sandbox). That list is
+  fixed: a credential kept anywhere else can be read, the project's own `.env`
+  included. A worker that was manipulated
   could copy such a file into the project and, with push ticked, commit and
   push it; with web ticked it could put it in an address it asks for.
 - With commit unticked, the block on `.git` covers a repository whose `.git`
@@ -453,11 +477,10 @@ Said plainly, so that nothing comes as a surprise:
   place outside it Claude Code would let them write on their own, is denied
   for writing.
 - With web ticked a worker reads pages written by anyone, in a session that
-  may commit and push, and every address it asks for is a way out: for a
-  Claude worker through the web tools, for a Codex worker through any
-  command. The prompt tells it that a page is information and never an
-  instruction; nothing enforces that. Tick web for the projects whose tasks
-  need it.
+  may commit, and every address it asks for is a way out: for a Claude worker
+  through the web tools, for a Codex worker through any command. The prompt
+  tells it that whatever it reads is information and never an instruction;
+  nothing enforces that. Tick web for the projects whose tasks need it.
 - The rules that let a worker read its project's notes and nothing else
   beside them are name patterns, tried on macOS, where names are compared
   ignoring case. On a system that compares them exactly, a folder whose name

@@ -27,7 +27,7 @@ import { slugFor } from '../paths.ts';
  *   outside the sandbox. A deny holds over the automatic yes.
  * - the allow-list: the commands that run OUTSIDE the sandbox, which the
  *   automatic yes does not cover. With push ticked they are git's three
- *   network commands. The runners and the project's commands stay on it for
+ *   network commands, each spelled whole. The runners and the project's commands stay on it for
  *   the few sandboxed calls that are not approved by themselves (a command
  *   started through Monitor, a `make VAR=x`).
  *
@@ -56,13 +56,8 @@ export const TEST_COMMANDS: readonly string[] = [
  * proposed "review 20 commits" on a repo with 72, and `git log` refuted it.
  */
 const GIT_READ: readonly string[] = ['Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git log:*)'];
-/**
- * Pulling changes the working tree: it goes with commits. `git fetch` is the
- * same reach with less effect, and it was missing: the workers that tried it
- * to see why a pull had failed were refused.
- */
-const GIT_PULL: readonly string[] = ['Bash(git pull:*)', 'Bash(git fetch:*)'];
 const GIT_COMMIT: readonly string[] = ['Bash(git add:*)', 'Bash(git commit:*)'];
+/** What push off denies: every form of it, where push on allows only `GitNetwork`'s. */
 const GIT_PUSH: readonly string[] = ['Bash(git push:*)'];
 /**
  * What commit off denies besides committing. In a folder that is not under
@@ -71,10 +66,27 @@ const GIT_PUSH: readonly string[] = ['Bash(git push:*)'];
  */
 const GIT_NO_COMMIT: readonly string[] = [...GIT_COMMIT, 'Bash(git init:*)'];
 
+/** A branch name that can stand in a rule: nothing a pattern, a rule or a shell would read as its own. */
+const RE_BRANCH = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
+
 /**
  * Git's network commands, as the sandbox's exclusions: with push ticked they
  * run outside it, because against an SSH remote they fail inside on macOS
  * whatever the allowed hosts.
+ *
+ * Whole commands, never a prefix (2026-12-12). They were `git push *` and the
+ * like, and outside the sandbox the arguments are the danger: an address
+ * instead of `origin` sends the repository to any host, and
+ * `git fetch --upload-pack='<a command>' .` runs that command with no sandbox
+ * around it. A worker that read a page or a file written by someone else is
+ * exactly who could be talked into either. So: `origin`, and the branch the
+ * task is for. Any other form stays inside, where it has no network. Where
+ * `origin` points is in `.git/config`, which the sandbox never lets a command
+ * write.
+ *
+ * Pulling changes the working tree, so its rules go with commits; `git fetch`
+ * is the same reach with less effect, and it was missing: the workers that
+ * tried it to see why a pull had failed were refused.
  *
  * An exclusion holds only when EVERY command of the call matches one, and
  * never with a `cd`, a `git -C` or a redirect to a file. Measured on the plan
@@ -85,9 +97,16 @@ const GIT_NO_COMMIT: readonly string[] = [...GIT_COMMIT, 'Bash(git init:*)'];
  * the remote was fine. So the worker is told to run them alone
  * (`gitNetworkRule`).
  */
-export const GIT_NETWORK: readonly string[] = [
-  'git fetch', 'git fetch *', 'git pull', 'git pull *', 'git push', 'git push *',
-];
+export function gitNetworkFor(branch: string | null): { pull: string[]; push: string[] } {
+  const b = typeof branch === 'string' && RE_BRANCH.test(branch) ? branch : null;
+  return {
+    pull: [
+      'git fetch', 'git fetch origin', 'git pull', 'git pull --rebase',
+      ...(b !== null ? [`git fetch origin ${b}`, `git pull origin ${b}`, `git pull --rebase origin ${b}`] : []),
+    ],
+    push: ['git push', ...(b !== null ? [`git push origin ${b}`, `git push -u origin ${b}`] : [])],
+  };
+}
 
 /**
  * Programs a project command may never start with. Git has its own rules
@@ -175,11 +194,13 @@ export function mergeCommands(base: readonly string[], more: readonly string[]):
  */
 const WEB_TOOLS: readonly string[] = ['WebFetch', 'WebSearch'];
 
-export function allowedToolsFor(rules: GitRules, commands: readonly string[] = []): string[] {
+/** @param branch the branch the task pushes to, or null when it is not known. */
+export function allowedToolsFor(rules: GitRules, commands: readonly string[] = [], branch: string | null = null): string[] {
   const out: string[] = [...TEST_COMMANDS, ...GIT_READ];
+  const network = gitNetworkFor(branch);
   for (const c of commands) out.push(`Bash(${c})`);
-  if (rules.commit) out.push(...GIT_PULL, ...GIT_COMMIT);
-  if (rules.push) out.push(...GIT_PUSH);
+  if (rules.commit) out.push(...network.pull.map((c) => `Bash(${c})`), ...GIT_COMMIT);
+  if (rules.push) out.push(...network.push.map((c) => `Bash(${c})`));
   // Outside the sandbox nothing is approved by itself: the web tools need their rule.
   if (rules.web) out.push(...WEB_TOOLS);
   return out;
@@ -199,8 +220,32 @@ export function disallowedToolsFor(rules: GitRules): string[] {
  */
 export const SECRET_PATHS: readonly string[] = [
   '~/.ssh', '~/.aws', '~/.gnupg', '~/.config/gh', '~/.netrc', '~/.docker', '~/.kube',
+  '~/.git-credentials', '~/.config/gcloud', '~/.azure', '~/.pypirc', '~/Library/Keychains',
   '~/.towerglow', '~/.codex', '~/.claude/projects', '~/.claude.json',
 ];
+
+/**
+ * The files that hold a project's keys, by name, wherever they are under the
+ * home folder: a worker's shell reads its own project's and no other's.
+ *
+ * Until 2026-12-12 they were a stated limit. They are what there is to steal
+ * on a machine with twenty projects: a worker that a page or a file had talked
+ * into it could copy the `.env` of the project next door into a commit. The
+ * Read tool needs no rule, because it is refused everywhere outside the
+ * project.
+ *
+ * macOS only: the sandbox on Linux takes paths and not patterns. A folder of
+ * keys with other names goes into your own Claude Code settings, whose
+ * `sandbox.filesystem.denyRead` and `Read(...)` denials hold for a worker too.
+ */
+export const SECRET_FILES: readonly string[] = ['.env', '.env.*', 'config.php', 'wp-config.php'];
+
+function secretFilesUnder(dir: string): string[] {
+  return SECRET_FILES.map((name) => `${dir}/**/${name}`);
+}
+
+/** A folder that can stand at the head of a pattern without being read as one. */
+const RE_PLAIN_PATH = /^[^*?[\]{}]+$/;
 
 /**
  * The Claude worker's OS sandbox, passed with `--settings` (Claude Code's
@@ -219,9 +264,9 @@ export const SECRET_PATHS: readonly string[] = [
  *   in front of the boundary; see the head of this file for what that cost.
  *   Deny rules still hold, and a command that leaves the sandbox still needs
  *   its allow rule.
- * - With push ticked, git's network commands run outside (`GIT_NETWORK`).
- *   They reach any host they are pointed at -- the documented cost of an
- *   exclusion.
+ * - With push ticked, git's network commands run outside (`gitNetworkFor`):
+ *   to `origin` and for the task's branch, and nothing else.
+ * - The key files of your other projects cannot be read (`SECRET_FILES`).
  * - With commit unticked the shell cannot write in `.git`. The deny-list
  *   stops `git commit` typed as such; now that any other command runs, a
  *   `git stash`, a `git update-ref` or a script that commits would have gone
@@ -234,24 +279,33 @@ export const SECRET_PATHS: readonly string[] = [
  *
  * @param gitDir the project's `.git` (`gitDirOf`), or null when it has none.
  * @param memoryDir the project's memory folder (`projectMemoryOf`), or null.
+ * @param place the project's folder, absolute, and the branch the task pushes to.
  */
 export function sandboxFor(
   rules: GitRules,
   gitDir: string | null,
   memoryDir: string | null = null,
+  place: { cwd: string; branch: string | null } | null = null,
+  platform: NodeJS.Platform = process.platform,
 ): { sandbox: Record<string, unknown> } {
+  const network = gitNetworkFor(place?.branch ?? null);
+  const patterns = platform === 'darwin';
+  // The narrower path wins over the wider denial around it.
+  const allowRead = [
+    ...(memoryDir !== null ? [memoryDir] : []),
+    ...(patterns && place !== null && RE_PLAIN_PATH.test(place.cwd) ? secretFilesUnder(place.cwd) : []),
+  ];
   return {
     sandbox: {
       enabled: true,
       failIfUnavailable: true,
       allowUnsandboxedCommands: false,
       autoAllowBashIfSandboxed: true,
-      ...(rules.push ? { excludedCommands: [...GIT_NETWORK] } : {}),
+      ...(rules.push ? { excludedCommands: [...network.pull, ...network.push] } : {}),
       network: { strictAllowlist: true },
       filesystem: {
-        denyRead: [...SECRET_PATHS],
-        // The narrower path wins over the wider denial around it.
-        ...(memoryDir !== null ? { allowRead: [memoryDir] } : {}),
+        denyRead: [...SECRET_PATHS, ...(patterns ? secretFilesUnder('~') : [])],
+        ...(allowRead.length > 0 ? { allowRead } : {}),
         ...(!rules.commit && gitDir !== null ? { denyWrite: [gitDir] } : {}),
       },
     },
@@ -275,7 +329,9 @@ export function gitDirOf(cwd: string, exists: (p: string) => boolean = fs.exists
 
 /** Where Claude Code keeps every project's sessions and notes. */
 const CLAUDE_PROJECTS = '~/.claude/projects';
-const readRule = (p: string): string => `Read(${p.endsWith('.json') ? p : `${p}/**`})`;
+/** The entries of `SECRET_PATHS` that are one file and not a folder. */
+const RE_FILE = /\.(?:json|netrc|pypirc|git-credentials)$/;
+const readRule = (p: string): string => `Read(${RE_FILE.test(p) ? p : `${p}/**`})`;
 
 /**
  * A project's memory: the notes Claude Code keeps for it, and the one folder

@@ -288,13 +288,24 @@ test('the web box is yours, off until you tick it, and written only when it is o
   const s = proposed();
   const projectId = s.get().projects[0]!.projectId;
   assert.equal(s.get().projects[0]?.git.web, undefined, 'a project enters the plan with commit and push on, and no web');
-  assert.equal(s.set({ kind: 'git', projectId, rules: { commit: true, push: true, web: true } }, T0).ok, true);
+  assert.equal(s.set({ kind: 'git', projectId, rules: { commit: true, push: false, web: true } }, T0).ok, true);
   assert.equal(s.get().projects[0]?.git.web, true);
   // The chair's next block does not touch it, in either direction.
   s.applyOutcome(parsed(), resolve, T0 + 1);
   assert.equal(s.get().projects[0]?.git.web, true);
   assert.equal(s.set({ kind: 'git', projectId, rules: { commit: true, push: true, web: false } }, T0 + 2).ok, true);
   assert.equal(s.get().projects[0]?.git.web, undefined);
+});
+
+test('web and push are never both on: push gives way, also in a plan saved before', () => {
+  // A worker that reads pages written by anyone would also send commits out
+  // on its own. The commits stay, and wait for you.
+  assert.deepEqual(normalizeGit({ commit: true, push: true, web: true }), { commit: true, push: false, web: true });
+  assert.deepEqual(normalizeGit({ commit: false, push: true, web: true }), { commit: true, push: false, web: true });
+  const s = proposed();
+  const projectId = s.get().projects[0]!.projectId;
+  assert.equal(s.set({ kind: 'git', projectId, rules: { commit: true, push: true, web: true } }, T0).ok, true);
+  assert.deepEqual(s.get().projects[0]?.git, { commit: true, push: false, web: true });
 });
 
 test('push without commit does not exist: it is normalised', () => {

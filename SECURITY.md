@@ -82,12 +82,15 @@ change your repositories and can push. The guards are real:
   approve anything;
 - every Claude worker runs in the OS sandbox: its shell writes only in the
   project, reaches no network unless push is ticked, and cannot read a fixed
-  list of credential folders. Inside that boundary its commands run without
+  list of credential folders nor, on macOS, the `.env` and `config.php` files
+  of your other projects. With push ticked, git reaches `origin` for the
+  project's branch and nothing else. Inside that boundary its commands run without
   asking; the git boxes you leave unticked are denied by name, and with
   commit unticked the shell cannot write in the project's `.git`. No worker
   starts where you are working;
 - a worker reads the web only in the projects where you ticked web, through
-  Claude Code's two web tools, and its shell stays offline;
+  Claude Code's two web tools, and its shell stays offline. Web and push are
+  never both on in a project;
 - of your Claude Code data a worker reads one folder, the notes kept for its
   own project, and writes none: your other sessions' transcripts and the
   other projects' notes are denied;
@@ -103,22 +106,28 @@ So are the limits. Read [docs/ceo-mode.md](docs/ceo-mode.md) before using it.
 - `--redact-paths` replaces names with short unsalted hashes: someone who can
   guess your folder names can confirm them. It hides, it does not encrypt.
 - Project ids are unsalted hashes of their paths, for the same reason.
-- With the CEOs and push ticked, a worker's `git fetch`, `git pull` and
-  `git push` run outside its sandbox and can reach any host.
+- With the CEOs and push ticked, a Claude worker's `git fetch`, `git pull` and
+  `git push` run outside its sandbox, in a few exact forms that go to `origin`.
+  Git hooks run with them: if the project keeps its hooks in the working tree
+  (`core.hooksPath`, as husky does), a worker can edit one and the next push
+  runs it outside the sandbox. Untick push there.
+- A Codex worker has one network switch: with push or web ticked its commands
+  reach any host.
 - A worker's shell runs any command inside its project, so it can delete or
   overwrite files there. The sandbox bounds what a command reaches, not which
   commands run.
 - The sandbox stops writes and the network, not reads. A worker's commands
   can read files outside its project, anywhere your user can, except the
-  folders listed in [docs/ceo-mode.md](docs/ceo-mode.md#the-sandbox). That
-  list is fixed: a credential kept anywhere else, such as a token in
-  `~/.npmrc` or a `.env` file of another project, can be read. A worker that
-  was manipulated could copy such a file into the project and, with push
-  ticked, commit and push it, or with web ticked put it in an address it
-  asks for.
-- With web ticked, a worker reads pages written by anyone while it may commit
-  and push, and every address it asks for is a way out. It is told that a
-  page is information and not an instruction; nothing enforces that.
+  folders and files listed in
+  [docs/ceo-mode.md](docs/ceo-mode.md#the-sandbox). That list is fixed: a
+  credential kept anywhere else, such as a token in `~/.npmrc`, can be read,
+  and so can the project's own `.env`. A worker that was manipulated could
+  copy such a file into the project and, with push ticked, commit and push
+  it, or with web ticked put it in an address it asks for. Folders of your own
+  can be added in your Claude Code settings.
+- With web ticked, a worker reads pages written by anyone while it may commit,
+  and every address it asks for is a way out. It is told that what it reads
+  is information and not an instruction; nothing enforces that.
 - The token is never rotated on its own. To get a new one, stop Towerglow,
   delete `~/.towerglow/token` and start again.
 - Windows is not supported: session discovery does not work there.

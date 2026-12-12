@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   attachmentBudget, attachmentLine, countsLine, effortChoice, effortOptions, modelOptions, nextReason, orderAfterMove, readinessOf,
-  activeWarning, answerMeter, draftShown, gitBoxes, meetingNext, planTabLabel, sayMeter, seatedChair,
+  activeWarning, answerMeter, draftShown, gitBoxes, meetingNext, planTabLabel, rulesAfter, sayMeter, seatedChair,
   sendState, taskLabel, unreadAnswers, WEB_BOX, workLeft,
 } from '../src/client/ui/planning.ts';
 import {
@@ -152,8 +152,15 @@ test('the web box says what it gives to each fleet, and what a page is', () => {
   assert.equal(WEB_BOX.label, 'web');
   assert.match(WEB_BOX.hint, /A Claude worker gets the WebSearch and WebFetch tools, and its shell stays offline/);
   assert.match(WEB_BOX.hint, /a Codex worker gets the network in its sandbox/);
-  assert.match(WEB_BOX.hint, /text from outside, read by a session that may commit and push/);
+  assert.match(WEB_BOX.hint, /text from outside, so a project has web or push, not both/);
   assert.equal(gitBoxes(null), null, 'no git: no commit and no push, and the web box is drawn apart from them');
+});
+
+test('ticking web unticks push and the other way round: the box just ticked stays', () => {
+  assert.deepEqual(rulesAfter({ commit: true, push: true }, 'web', true), { commit: true, push: false, web: true });
+  assert.deepEqual(rulesAfter({ commit: true, push: false, web: true }, 'push', true), { commit: true, push: true, web: false });
+  assert.deepEqual(rulesAfter({ commit: true, push: false, web: true }, 'web', false), { commit: true, push: false, web: false });
+  assert.deepEqual(rulesAfter({ commit: true, push: true }, 'commit', false), { commit: false, push: true });
 });
 
 test('every fleet has an effort to choose: Claude its five levels and a default, Codex its three', () => {

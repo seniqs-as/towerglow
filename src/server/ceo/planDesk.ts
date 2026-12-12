@@ -547,6 +547,7 @@ export function createPlanDesk(opts: PlanDeskOptions): PlanDesk {
       model: task.model,
       effort: task.effort,
       allowed: effectiveGit(project.git, branch),
+      branch,
       commands: plan.commands[project.projectId] ?? [],
       resume,
       ceilingMs,

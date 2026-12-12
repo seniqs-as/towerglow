@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   allBut, allowedToolsFor, codexResumeSandboxFor, codexSandboxFor, commandPattern, commandProblem, commandsOf,
-  disallowedToolsFor, GIT_NETWORK, gitDirOf, mergeCommands, outsideSandboxDenied, projectMemoryOf, sandboxFor,
-  TEST_COMMANDS,
+  disallowedToolsFor, gitDirOf, gitNetworkFor, mergeCommands, outsideSandboxDenied, projectMemoryOf, sandboxFor,
+  SECRET_FILES, SECRET_PATHS, TEST_COMMANDS,
 } from '../src/server/ceo/allow.ts';
 import type { GitRules } from '../src/shared/protocol.ts';
 import { MAX_PROJECT_COMMANDS } from '../src/shared/protocol.ts';
@@ -55,14 +55,66 @@ test('inside the sandbox a command runs without asking, and the boundary is what
 
 test('git reaches the remote outside the sandbox only with push ticked, fetch included', () => {
   assert.equal(sandboxFor(rules(true, false), '/repo/.git').sandbox['excludedCommands'], undefined);
-  assert.deepEqual(sandboxFor(rules(true, true), '/repo/.git').sandbox['excludedCommands'], [...GIT_NETWORK]);
+  const { pull, push } = gitNetworkFor('main');
+  const excluded = sandboxFor(rules(true, true), '/repo/.git', null, { cwd: '/repo', branch: 'main' }).sandbox['excludedCommands'];
+  assert.deepEqual(excluded, [...pull, ...push]);
   // Every excluded command needs its allow rule: outside the sandbox nothing
   // is approved by itself, and a `git fetch` with no rule was refused.
-  const allowed = allowedToolsFor(rules(true, true));
-  for (const verb of ['fetch', 'pull', 'push']) {
-    assert.ok(GIT_NETWORK.includes(`git ${verb} *`), verb);
-    assert.ok(allowed.includes(`Bash(git ${verb}:*)`), verb);
+  const allowed = allowedToolsFor(rules(true, true), [], 'main');
+  for (const command of excluded as string[]) assert.ok(allowed.includes(`Bash(${command})`), command);
+});
+
+/*
+ * Whole commands, never a prefix (2026-12-12).
+ *
+ * `git push *` outside the sandbox sent a repository to any address, and
+ * `git fetch --upload-pack='<a command>' .` ran that command with no sandbox
+ * around it: both within reach of whoever wrote a page or a file a worker
+ * reads.
+ */
+test('git leaves the sandbox for origin and the task\'s branch, in the forms listed and in no other', () => {
+  const { pull, push } = gitNetworkFor('feature/x-1');
+  assert.deepEqual(push, ['git push', 'git push origin feature/x-1', 'git push -u origin feature/x-1']);
+  assert.ok(pull.includes('git pull --rebase') && pull.includes('git pull --rebase origin feature/x-1'));
+  for (const branch of ['main', null]) {
+    const open = [
+      ...(sandboxFor(rules(true, true), '/repo/.git', null, { cwd: '/repo', branch }).sandbox['excludedCommands'] as string[]),
+      ...allowedToolsFor(rules(true, true), [], branch).filter((a) => /^Bash\(git (fetch|pull|push)/.test(a)),
+    ];
+    for (const c of open) assert.ok(!c.includes('*'), `${c} is a prefix: what follows it runs outside the sandbox`);
   }
+  // With commit alone there is no network, and no wider rule waiting for an
+  // exclusion that your own settings may hold.
+  assert.ok(!allowedToolsFor(rules(true, false), [], 'main').some((a) => /git (fetch|pull|push).*\*/.test(a)));
+  // A name that a pattern, a rule or a shell would read as its own is left out.
+  for (const odd of ['a b', 'x*', 'x)', '-f', '$(id)', 'a;b', '']) {
+    assert.deepEqual(gitNetworkFor(odd), gitNetworkFor(null), odd);
+  }
+});
+
+test('a worker\'s shell reads the key files of its own project and of no other', () => {
+  const fsOf = (platform: NodeJS.Platform, cwd = '/Users/me/code/alpha'): { denyRead: string[]; allowRead?: string[] } =>
+    sandboxFor(rules(true, true), null, null, { cwd, branch: 'main' }, platform).sandbox['filesystem'] as never;
+  const mac = fsOf('darwin');
+  for (const name of SECRET_FILES) {
+    assert.ok(mac.denyRead.includes(`~/**/${name}`), name);
+    assert.ok(mac.allowRead!.includes(`/Users/me/code/alpha/**/${name}`), `${name} of its own`);
+  }
+  for (const p of SECRET_PATHS) assert.ok(mac.denyRead.includes(p), p);
+  // Files by name and nothing wider: a project that is the home folder itself
+  // must not reopen the credentials in it.
+  assert.ok(mac.allowRead!.every((p) => SECRET_FILES.some((n) => p.endsWith(`/**/${n}`))));
+  // The sandbox on Linux takes paths, not patterns.
+  assert.deepEqual(fsOf('linux').denyRead, [...SECRET_PATHS]);
+  assert.equal(fsOf('linux').allowRead, undefined);
+  // A folder whose name would be read as a pattern opens nothing.
+  assert.equal(fsOf('darwin', '/Users/me/code/*').allowRead, undefined);
+});
+
+test('a credential that is one file is denied as a file, not as a folder', () => {
+  const denied = outsideSandboxDenied(rules(true, true), null);
+  for (const p of ['~/.netrc', '~/.git-credentials', '~/.pypirc', '~/.claude.json']) assert.ok(denied.includes(`Read(${p})`), p);
+  for (const p of ['~/.ssh', '~/.config/gh', '~/.config/gcloud']) assert.ok(denied.includes(`Read(${p}/**)`), p);
 });
 
 test('with commit off the shell cannot write in .git; with commit on, or with no .git, nothing is denied', () => {
@@ -97,13 +149,13 @@ test('a project\'s own commands are allowed as Bash rules, besides the runners',
 test('commit opens reading the repo state and committing, but not pushing', () => {
   const allowed = allowedToolsFor(rules(true, false));
   assert.ok(allowed.includes('Bash(git commit:*)'));
-  assert.ok(allowed.includes('Bash(git pull:*)'));
+  assert.ok(allowed.includes('Bash(git pull)'));
   assert.ok(!allowed.includes('Bash(git push:*)'));
   assert.deepEqual(disallowedToolsFor(rules(true, false)), ['Bash(git push:*)']);
 });
 
 test('with push allowed no git ban remains', () => {
-  assert.ok(allowedToolsFor(rules(true, true)).includes('Bash(git push:*)'));
+  assert.ok(allowedToolsFor(rules(true, true)).includes('Bash(git push)'));
   assert.deepEqual(disallowedToolsFor(rules(true, true)), []);
 });
 
@@ -243,6 +295,8 @@ test('the shell reads the notes through a hole in the sandbox as narrow as their
   const fsOf = (m: string | null): { denyRead: string[]; allowRead?: string[] } =>
     sandboxFor(rules(true, true), '/repo/.git', m).sandbox['filesystem'] as { denyRead: string[]; allowRead?: string[] };
   assert.deepEqual(fsOf(dir).allowRead, [dir]);
+  const both = sandboxFor(rules(true, true), null, dir, { cwd: '/repo', branch: null }, 'darwin').sandbox['filesystem'] as { allowRead: string[] };
+  assert.equal(both.allowRead[0], dir, 'the notes stay readable beside the project\'s own key files');
   assert.ok(fsOf(dir).denyRead.includes('~/.claude/projects'), 'around it, the folder stays closed');
   assert.equal(fsOf(null).allowRead, undefined);
 });
