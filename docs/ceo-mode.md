@@ -349,10 +349,23 @@ kind of use at API keys, without forbidding it on a plan:
   are still the recommended default for automation"
   ([Authentication](https://developers.openai.com/codex/auth)).
 
+The same page also speaks to products built around Claude: "Developers
+building products or services that interact with Claude's capabilities,
+including those using the Agent SDK, should use API key authentication"
+through Claude Console or a supported cloud provider, and may not offer
+Claude.ai login, route requests through plan credentials on behalf of their
+users, or collect, store or intermediate those credentials or session tokens.
+Towerglow does none of those last three: it has no login of its own, and
+starts the `claude` you installed and signed in to yourself. It is still a
+tool that drives Claude, and the page does not say whether one that runs on
+your own machine, under your own plan, falls under the API key sentence. If
+you want to be on the safe side of it, use a key.
+
 Neither page says where a queue of unattended workers stops being ordinary
 use. That is the vendor's call, and Anthropic "reserves the right to take
 measures to enforce these restrictions and may do so without prior notice".
-This is how we read those pages on 12 October 2026. It is not legal advice,
+This is how we read those pages on 12 October 2026, and the passage on
+products on 25 December 2026. It is not legal advice,
 and terms change: read them for your own case and your own plan.
 
 ### What changes with a key

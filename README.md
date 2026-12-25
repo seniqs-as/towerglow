@@ -321,15 +321,19 @@ point automation at API keys:
   Anthropic explicitly permits it. See
   [Claude Code: legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)
   and the [Consumer Terms](https://www.anthropic.com/legal/consumer-terms).
+  The first of the two also says that developers building products or services
+  that interact with Claude "should use API key authentication". It does not
+  say whether a tool like this one, run on your own machine under your own
+  plan, is one of them.
 - **OpenAI** lets `codex exec` run on a ChatGPT login, and its documentation
   says that "API keys are still the recommended default for automation". See
   [Codex: authentication](https://developers.openai.com/codex/auth).
 
 Neither page says where a queue of unattended workers stops being ordinary
 use: that is the vendor's call, not ours. This is how we read those pages on
-12 October 2026, not legal advice, and terms change, so read them for your
-own case. An API key also bills by the token, and the spending guards are
-fewer on one: read
+12 October 2026 (the sentence on developers, on 25 December 2026), not legal
+advice, and terms change, so read them for your own case. An API key also
+bills by the token, and the spending guards are fewer on one: read
 [Subscription or API key](docs/ceo-mode.md#subscription-or-api-key) before
 you set it.
 
